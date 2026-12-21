@@ -7,39 +7,38 @@ import {
   TextInput,
   TouchableOpacity,
   ScrollView,
-  SafeAreaView,
   StatusBar,
-  Alert,
+  ActivityIndicator,
+  Platform,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useProducts } from '../context/ProductContext';
 import { useCart } from '../context/CartContext';
+import { useAuth } from '../context/AuthContext';
 import { ProductCard } from '../components/ProductCard';
 import { formatRupiah } from '../utils/formatters';
-
-const CATEGORIES = [
-  'Semua',
-  'Sembako',
-  'Makanan & Snack',
-  'Minuman',
-  'Kebutuhan Rumah',
-  'Bumbu Dapur',
-];
+import { FILTER_CATEGORIES, STORE_INFO } from '../utils/constants';
+import { showAlert, showConfirm } from '../utils/dialog';
 
 export const PosScreen = ({ navigation }) => {
   const { products, loading } = useProducts();
-  const { cartItems, addToCart, getTotalPrice, getTotalCount } = useCart();
+  const { cartItems, addToCart, getTotalPrice, getTotalCount, isTaxEnabled } =
+    useCart();
+  const { user, logout } = useAuth();
 
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('Semua');
 
   const filteredProducts = useMemo(() => {
+    const query = searchQuery.toLowerCase().trim();
     return products.filter((item) => {
       const matchCategory =
         selectedCategory === 'Semua' || item.category === selectedCategory;
-      const matchSearch = item.name
-        .toLowerCase()
-        .includes(searchQuery.toLowerCase().trim());
+      const matchSearch =
+        !query ||
+        item.name.toLowerCase().includes(query) ||
+        item.category.toLowerCase().includes(query);
       return matchCategory && matchSearch;
     });
   }, [products, selectedCategory, searchQuery]);
@@ -47,7 +46,7 @@ export const PosScreen = ({ navigation }) => {
   const handleProductPress = (product) => {
     const res = addToCart(product);
     if (!res.success) {
-      Alert.alert('Perhatian', res.message);
+      showAlert('Perhatian', res.message);
     }
   };
 
@@ -55,26 +54,48 @@ export const PosScreen = ({ navigation }) => {
   const totalPrice = getTotalPrice();
 
   return (
-    <SafeAreaView style={styles.safeArea}>
+    <SafeAreaView style={styles.safeArea} edges={['top']}>
       <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
 
       {/* Top Header */}
       <View style={styles.header}>
-        <View>
-          <Text style={styles.storeName}>Toko Berkah Kelontong</Text>
-          <Text style={styles.cashierName}>Kasir: Sembako & Eceran • Siap Melayani</Text>
+        <View style={styles.headerTextCol}>
+          <Text style={styles.storeName} numberOfLines={1}>
+            {STORE_INFO.name}
+          </Text>
+          <Text style={styles.cashierName} numberOfLines={1}>
+            {user?.name || STORE_INFO.cashier} ({user?.roleLabel || 'Kasir'})
+          </Text>
         </View>
-        <TouchableOpacity
-          style={styles.cartHeaderButton}
-          onPress={() => navigation.navigate('Keranjang')}
-        >
-          <Ionicons name="cart-outline" size={24} color="#1F2937" />
-          {totalCount > 0 ? (
-            <View style={styles.badge}>
-              <Text style={styles.badgeText}>{totalCount}</Text>
-            </View>
-          ) : null}
-        </TouchableOpacity>
+        <View style={styles.headerRight}>
+          <TouchableOpacity
+            style={styles.cartHeaderButton}
+            onPress={() => navigation.navigate('Keranjang')}
+            activeOpacity={0.7}
+          >
+            <Ionicons name="cart-outline" size={22} color="#1F2937" />
+            {totalCount > 0 ? (
+              <View style={styles.badge}>
+                <Text style={styles.badgeText}>{totalCount}</Text>
+              </View>
+            ) : null}
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={styles.logoutButton}
+            onPress={() =>
+              showConfirm(
+                'Keluar Akun',
+                `Keluar dari sesi ${user?.roleLabel || 'pengguna'}?`,
+                logout,
+                { confirmText: 'Keluar', destructive: true }
+              )
+            }
+            activeOpacity={0.7}
+            accessibilityLabel="Keluar akun"
+          >
+            <Ionicons name="log-out-outline" size={20} color="#EF4444" />
+          </TouchableOpacity>
+        </View>
       </View>
 
       {/* Search Input */}
@@ -103,7 +124,7 @@ export const PosScreen = ({ navigation }) => {
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={styles.categoryScroll}
         >
-          {CATEGORIES.map((cat) => {
+          {FILTER_CATEGORIES.map((cat) => {
             const isSelected = selectedCategory === cat;
             return (
               <TouchableOpacity
@@ -130,36 +151,53 @@ export const PosScreen = ({ navigation }) => {
       </View>
 
       {/* Product Grid */}
-      <FlatList
-        data={filteredProducts}
-        keyExtractor={(item) => item.id}
-        numColumns={2}
-        contentContainerStyle={styles.gridContainer}
-        showsVerticalScrollIndicator={false}
-        renderItem={({ item }) => {
-          const inCart = cartItems.find((c) => c.product.id === item.id);
-          return (
-            <ProductCard
-              product={item}
-              quantityInCart={inCart ? inCart.quantity : 0}
-              onPress={() => handleProductPress(item)}
-            />
-          );
-        }}
-        ListEmptyComponent={
-          <View style={styles.emptyContainer}>
-            <Ionicons name="basket-outline" size={48} color="#D1D5DB" />
-            <Text style={styles.emptyText}>Tidak ada barang ditemukan</Text>
-          </View>
-        }
-      />
+      {loading ? (
+        <View style={styles.loadingContainer}>
+          <ActivityIndicator size="large" color="#059669" />
+          <Text style={styles.loadingText}>Memuat katalog barang...</Text>
+        </View>
+      ) : (
+        <FlatList
+          data={filteredProducts}
+          keyExtractor={(item) => item.id}
+          numColumns={2}
+          columnWrapperStyle={styles.rowWrapper}
+          contentContainerStyle={[
+            styles.gridContainer,
+            totalCount > 0 && styles.gridContainerWithBar,
+          ]}
+          showsVerticalScrollIndicator={false}
+          renderItem={({ item }) => {
+            const inCart = cartItems.find((c) => c.product.id === item.id);
+            return (
+              <View style={styles.gridItem}>
+                <ProductCard
+                  product={item}
+                  quantityInCart={inCart ? inCart.quantity : 0}
+                  onPress={() => handleProductPress(item)}
+                />
+              </View>
+            );
+          }}
+          ListEmptyComponent={
+            <View style={styles.emptyContainer}>
+              <Ionicons name="basket-outline" size={48} color="#D1D5DB" />
+              <Text style={styles.emptyText}>Tidak ada barang ditemukan</Text>
+            </View>
+          }
+        />
+      )}
 
       {/* Bottom Floating Cart Bar */}
       {totalCount > 0 ? (
         <View style={styles.floatingBar}>
-          <View>
-            <Text style={styles.floatingItemCount}>{totalCount} Barang Terpilih</Text>
-            <Text style={styles.floatingTotalPrice}>{formatRupiah(totalPrice)}</Text>
+          <View style={styles.floatingInfo}>
+            <Text style={styles.floatingItemCount}>
+              {totalCount} Barang Terpilih{isTaxEnabled ? ' • incl. PPN 10%' : ''}
+            </Text>
+            <Text style={styles.floatingTotalPrice}>
+              {formatRupiah(totalPrice)}
+            </Text>
           </View>
           <TouchableOpacity
             style={styles.floatingButton}
@@ -191,6 +229,10 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: '#F3F4F6',
   },
+  headerTextCol: {
+    flex: 1,
+    paddingRight: 12,
+  },
   storeName: {
     fontSize: 20,
     fontWeight: '900',
@@ -202,9 +244,22 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     marginTop: 2,
   },
+  headerRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  logoutButton: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    backgroundColor: '#FEF2F2',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   cartHeaderButton: {
-    width: 44,
-    height: 44,
+    width: 40,
+    height: 40,
     borderRadius: 12,
     backgroundColor: '#F3F4F6',
     alignItems: 'center',
@@ -255,7 +310,6 @@ const styles = StyleSheet.create({
   },
   categoryScroll: {
     paddingHorizontal: 16,
-    gap: 8,
   },
   categoryPill: {
     paddingHorizontal: 14,
@@ -276,9 +330,30 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontWeight: '700',
   },
+  loadingContainer: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  loadingText: {
+    marginTop: 10,
+    fontSize: 14,
+    color: '#6B7280',
+  },
   gridContainer: {
-    padding: 10,
-    paddingBottom: 90,
+    paddingHorizontal: 10,
+    paddingTop: 10,
+    paddingBottom: 24,
+  },
+  gridContainerWithBar: {
+    paddingBottom: 92,
+  },
+  rowWrapper: {
+    justifyContent: 'flex-start',
+  },
+  gridItem: {
+    width: '50%',
+    padding: 5,
   },
   emptyContainer: {
     alignItems: 'center',
@@ -303,28 +378,42 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    elevation: 6,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.2,
-    shadowRadius: 8,
+    ...Platform.select({
+      web: {
+        boxShadow: '0 4px 12px rgba(0, 0, 0, 0.22)',
+      },
+      ios: {
+        shadowColor: '#000',
+        shadowOffset: { width: 0, height: 4 },
+        shadowOpacity: 0.2,
+        shadowRadius: 8,
+      },
+      android: {
+        elevation: 6,
+      },
+    }),
+  },
+  floatingInfo: {
+    flex: 1,
+    paddingRight: 10,
   },
   floatingItemCount: {
-    fontSize: 12,
-    color: '#9CA3AF',
+    fontSize: 11,
+    color: '#D1D5DB',
     fontWeight: '600',
   },
   floatingTotalPrice: {
     fontSize: 16,
     fontWeight: '800',
     color: '#10B981',
+    marginTop: 1,
   },
   floatingButton: {
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: '#059669',
     paddingHorizontal: 14,
-    paddingVertical: 8,
+    paddingVertical: 9,
     borderRadius: 10,
     gap: 6,
   },

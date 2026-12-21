@@ -5,21 +5,24 @@ import {
   StyleSheet,
   ScrollView,
   TouchableOpacity,
-  SafeAreaView,
   Share,
-  Alert,
+  Platform,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { formatRupiah, formatDateTime } from '../utils/formatters';
+import { STORE_INFO } from '../utils/constants';
+import { showAlert } from '../utils/dialog';
 
 export const ReceiptScreen = ({ route, navigation }) => {
-  const { transaction } = route.params || {};
+  const { transaction, fromHistory = false } = route.params || {};
 
   if (!transaction) {
     return (
-      <SafeAreaView style={styles.safeArea}>
+      <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
         <View style={styles.errorContainer}>
-          <Text>Data transaksi tidak ditemukan.</Text>
+          <Ionicons name="alert-circle-outline" size={48} color="#9CA3AF" />
+          <Text style={styles.errorText}>Data transaksi tidak ditemukan.</Text>
           <TouchableOpacity
             style={styles.backButton}
             onPress={() => navigation.navigate('MainTabs', { screen: 'Kasir' })}
@@ -31,21 +34,20 @@ export const ReceiptScreen = ({ route, navigation }) => {
     );
   }
 
-  const handleShareReceipt = async () => {
-    try {
-      const itemsText = transaction.items
-        .map(
-          (item) =>
-            `${item.name} (${item.quantity}x) = ${formatRupiah(item.subtotal)}`
-        )
-        .join('\n');
+  const buildReceiptText = () => {
+    const itemsText = transaction.items
+      .map(
+        (item) =>
+          `${item.name} (${item.quantity} ${item.unit || 'Pcs'}) = ${formatRupiah(item.subtotal)}`
+      )
+      .join('\n');
 
-      const message = `================================
-     TOKO BERKAH KELONTONG
+    return `================================
+     ${STORE_INFO.receiptTitle}
 ================================
 No. Nota: ${transaction.id}
 Waktu   : ${formatDateTime(transaction.timestamp)}
-Kasir   : ${transaction.cashier || 'Kasir Kelontong'}
+Kasir   : ${transaction.cashier || STORE_INFO.cashier}
 --------------------------------
 ${itemsText}
 --------------------------------
@@ -55,49 +57,104 @@ TOTAL    : ${formatRupiah(transaction.totalAmount)}
 Bayar    : ${formatRupiah(transaction.cashPaid)}
 Kembali  : ${formatRupiah(transaction.change)}
 ================================
-Terima kasih telah berbelanja di Toko Berkah!`;
+${STORE_INFO.footerNote}`;
+  };
 
-      if (Share && typeof Share.share === 'function') {
-        await Share.share({
-          message,
-          title: `Struk Belanja ${transaction.id}`,
-        });
-      } else {
-        Alert.alert('Struk Kasir', 'Fitur bagikan struk aktif di perangkat HP.');
+  const handleShareReceipt = async () => {
+    const message = buildReceiptText();
+
+    if (Platform.OS === 'web') {
+      try {
+        if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+          await navigator.share({
+            title: `Struk Belanja ${transaction.id}`,
+            text: message,
+          });
+          return;
+        }
+        if (
+          typeof navigator !== 'undefined' &&
+          navigator.clipboard &&
+          typeof navigator.clipboard.writeText === 'function'
+        ) {
+          await navigator.clipboard.writeText(message);
+          showAlert(
+            'Struk Disalin',
+            'Teks struk berhasil disalin ke clipboard. Anda bisa langsung menempelkannya (Ctrl+V) ke WhatsApp atau catatan.'
+          );
+          return;
+        }
+      } catch (err) {
+        if (err?.name === 'AbortError') return;
       }
-    } catch (error) {
-      Alert.alert('Info', 'Struk berhasil disimpan di riwayat transaksi.');
+      showAlert('Info Struk', 'Salin manual tidak didukung di browser ini.');
+      return;
+    }
+
+    try {
+      await Share.share({
+        message,
+        title: `Struk Belanja ${transaction.id}`,
+      });
+    } catch {
+      showAlert('Info', 'Struk gagal dibagikan, namun tetap tersimpan di riwayat.');
+    }
+  };
+
+  const handlePrintWeb = () => {
+    if (Platform.OS === 'web' && typeof window !== 'undefined' && typeof window.print === 'function') {
+      window.print();
+    }
+  };
+
+  const handlePrimaryAction = () => {
+    if (fromHistory && navigation.canGoBack()) {
+      navigation.goBack();
+    } else {
+      navigation.navigate('MainTabs', { screen: 'Kasir' });
     }
   };
 
   return (
-    <SafeAreaView style={styles.safeArea}>
+    <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
+      {/* Modal Top Bar */}
+      <View style={styles.topBar}>
+        <Text style={styles.topBarTitle}>
+          {fromHistory ? 'Detail Nota Transaksi' : 'Struk Pembayaran'}
+        </Text>
+        <TouchableOpacity
+          style={styles.closeButton}
+          onPress={handlePrimaryAction}
+          activeOpacity={0.7}
+        >
+          <Ionicons name="close" size={22} color="#374151" />
+        </TouchableOpacity>
+      </View>
+
       <ScrollView
         contentContainerStyle={styles.container}
         showsVerticalScrollIndicator={false}
       >
-        {/* Success Icon */}
-        <View style={styles.successIconWrapper}>
-          <View style={styles.successIconCircle}>
-            <Ionicons name="checkmark" size={32} color="#FFFFFF" />
+        {/* Success Icon (shown right after checkout) */}
+        {!fromHistory ? (
+          <View style={styles.successIconWrapper}>
+            <View style={styles.successIconCircle}>
+              <Ionicons name="checkmark" size={32} color="#FFFFFF" />
+            </View>
+            <Text style={styles.successTitle}>Pembayaran Berhasil!</Text>
+            <Text style={styles.successSubtitle}>
+              Transaksi telah disimpan di riwayat
+            </Text>
           </View>
-          <Text style={styles.successTitle}>Pembayaran Berhasil!</Text>
-          <Text style={styles.successSubtitle}>
-            Transaksi telah disimpan di riwayat
-          </Text>
-        </View>
+        ) : null}
 
         {/* Receipt Paper Card */}
         <View style={styles.receiptCard}>
           <View style={styles.storeHeader}>
-            <Text style={styles.storeName}>TOKO BERKAH KELONTONG</Text>
-            <Text style={styles.storeAddress}>
-              Sembako, Kebutuhan Rumah Tangga & Grosir
-            </Text>
-            <Text style={styles.storeAddress}>
-              Jl. Pasar Baru No. 45, Indonesia
-            </Text>
-            <Text style={styles.storePhone}>Telp: (021) 7890-1234</Text>
+            <Text style={styles.storeName}>{STORE_INFO.receiptTitle}</Text>
+            <Text style={styles.storeAddress}>{STORE_INFO.tagline}</Text>
+            <Text style={styles.storeAddress}>{STORE_INFO.address}</Text>
+            <Text style={styles.storePhone}>Telp: {STORE_INFO.phone}</Text>
           </View>
 
           <View style={styles.dashedLine} />
@@ -114,7 +171,9 @@ Terima kasih telah berbelanja di Toko Berkah!`;
           </View>
           <View style={styles.metaRow}>
             <Text style={styles.metaLabel}>Kasir</Text>
-            <Text style={styles.metaValue}>{transaction.cashier || 'Kasir Kelontong'}</Text>
+            <Text style={styles.metaValue}>
+              {transaction.cashier || STORE_INFO.cashier}
+            </Text>
           </View>
 
           <View style={styles.dashedLine} />
@@ -122,11 +181,11 @@ Terima kasih telah berbelanja di Toko Berkah!`;
           {/* Items List */}
           <View style={styles.itemsSection}>
             {transaction.items.map((item, idx) => (
-              <View key={idx} style={styles.itemRow}>
-                <View style={{ flex: 1 }}>
+              <View key={`${item.productId || item.name}-${idx}`} style={styles.itemRow}>
+                <View style={{ flex: 1, paddingRight: 8 }}>
                   <Text style={styles.itemName}>{item.name}</Text>
                   <Text style={styles.itemPrice}>
-                    {item.quantity} x {formatRupiah(item.price)}
+                    {item.quantity} {item.unit || 'Pcs'} × {formatRupiah(item.price)}
                   </Text>
                 </View>
                 <Text style={styles.itemSubtotal}>
@@ -177,9 +236,7 @@ Terima kasih telah berbelanja di Toko Berkah!`;
           <View style={styles.dashedLine} />
 
           {/* Footer Note */}
-          <Text style={styles.footerNote}>
-            Terima kasih telah berbelanja di Toko Berkah!{'\n'}Barang yang sudah dibeli tidak dapat ditukar kecuali ada perjanjian.
-          </Text>
+          <Text style={styles.footerNote}>{STORE_INFO.footerNote}</Text>
         </View>
 
         {/* Buttons */}
@@ -189,17 +246,40 @@ Terima kasih telah berbelanja di Toko Berkah!`;
             onPress={handleShareReceipt}
             activeOpacity={0.8}
           >
-            <Ionicons name="share-social-outline" size={18} color="#059669" />
-            <Text style={styles.shareButtonText}>Bagikan Struk</Text>
+            <Ionicons
+              name={Platform.OS === 'web' ? 'copy-outline' : 'share-social-outline'}
+              size={18}
+              color="#059669"
+            />
+            <Text style={styles.shareButtonText}>
+              {Platform.OS === 'web' ? 'Salin Struk' : 'Bagikan Struk'}
+            </Text>
           </TouchableOpacity>
+
+          {Platform.OS === 'web' ? (
+            <TouchableOpacity
+              style={styles.printButton}
+              onPress={handlePrintWeb}
+              activeOpacity={0.8}
+            >
+              <Ionicons name="print-outline" size={18} color="#1D4ED8" />
+              <Text style={styles.printButtonText}>Cetak</Text>
+            </TouchableOpacity>
+          ) : null}
 
           <TouchableOpacity
             style={styles.doneButton}
-            onPress={() => navigation.navigate('MainTabs', { screen: 'Kasir' })}
+            onPress={handlePrimaryAction}
             activeOpacity={0.8}
           >
-            <Ionicons name="checkmark-done" size={20} color="#FFFFFF" />
-            <Text style={styles.doneButtonText}>Transaksi Baru</Text>
+            <Ionicons
+              name={fromHistory ? 'arrow-back' : 'checkmark-done'}
+              size={20}
+              color="#FFFFFF"
+            />
+            <Text style={styles.doneButtonText}>
+              {fromHistory ? 'Kembali ke Riwayat' : 'Transaksi Baru'}
+            </Text>
           </TouchableOpacity>
         </View>
       </ScrollView>
@@ -212,6 +292,29 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: '#F3F4F6',
   },
+  topBar: {
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    backgroundColor: '#FFFFFF',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    borderBottomWidth: 1,
+    borderBottomColor: '#E5E7EB',
+  },
+  topBarTitle: {
+    fontSize: 16,
+    fontWeight: '800',
+    color: '#111827',
+  },
+  closeButton: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: '#F3F4F6',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   container: {
     padding: 20,
     paddingBottom: 40,
@@ -220,12 +323,20 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
+    padding: 24,
+  },
+  errorText: {
+    marginTop: 10,
+    fontSize: 15,
+    color: '#4B5563',
+    fontWeight: '600',
   },
   backButton: {
     marginTop: 16,
-    padding: 12,
+    paddingHorizontal: 18,
+    paddingVertical: 12,
     backgroundColor: '#059669',
-    borderRadius: 8,
+    borderRadius: 10,
   },
   backButtonText: {
     color: '#FFF',
@@ -261,11 +372,20 @@ const styles = StyleSheet.create({
     padding: 20,
     borderWidth: 1,
     borderColor: '#E5E7EB',
-    elevation: 4,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.08,
-    shadowRadius: 8,
+    ...Platform.select({
+      web: {
+        boxShadow: '0 2px 10px rgba(0, 0, 0, 0.08)',
+      },
+      ios: {
+        shadowColor: '#000',
+        shadowOffset: { width: 0, height: 2 },
+        shadowOpacity: 0.08,
+        shadowRadius: 8,
+      },
+      android: {
+        elevation: 4,
+      },
+    }),
   },
   storeHeader: {
     alignItems: 'center',
@@ -281,10 +401,12 @@ const styles = StyleSheet.create({
     fontSize: 11,
     color: '#6B7280',
     marginTop: 4,
+    textAlign: 'center',
   },
   storePhone: {
     fontSize: 11,
     color: '#6B7280',
+    marginTop: 2,
   },
   dashedLine: {
     height: 1,
@@ -297,6 +419,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     marginBottom: 4,
+    gap: 8,
   },
   metaLabel: {
     fontSize: 12,
@@ -306,6 +429,8 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '600',
     color: '#1F2937',
+    flexShrink: 1,
+    textAlign: 'right',
   },
   itemsSection: {
     marginVertical: 4,
@@ -401,7 +526,24 @@ const styles = StyleSheet.create({
   },
   shareButtonText: {
     color: '#059669',
-    fontSize: 14,
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  printButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#EFF6FF',
+    borderWidth: 1,
+    borderColor: '#BFDBFE',
+    paddingHorizontal: 14,
+    paddingVertical: 14,
+    borderRadius: 12,
+    gap: 6,
+  },
+  printButtonText: {
+    color: '#1D4ED8',
+    fontSize: 13,
     fontWeight: '700',
   },
   doneButton: {

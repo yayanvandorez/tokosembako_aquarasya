@@ -1,53 +1,86 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
-import { loadStoredTransactions, saveStoredTransactions } from '../utils/storage';
+import React, {
+  createContext,
+  useContext,
+  useState,
+  useEffect,
+  useRef,
+  useCallback,
+} from 'react';
+import {
+  loadStoredTransactions,
+  saveStoredTransactions,
+} from '../utils/storage';
+import { generateInvoiceNumber } from '../utils/formatters';
 
 const TransactionContext = createContext();
 
 export const TransactionProvider = ({ children }) => {
   const [transactions, setTransactions] = useState([]);
   const [loading, setLoading] = useState(true);
+  const transactionsRef = useRef([]);
 
   useEffect(() => {
+    transactionsRef.current = transactions;
+  }, [transactions]);
+
+  useEffect(() => {
+    let active = true;
     const init = async () => {
       const data = await loadStoredTransactions();
-      setTransactions(data);
-      setLoading(false);
+      if (active) {
+        transactionsRef.current = data;
+        setTransactions(data);
+        setLoading(false);
+      }
     };
     init();
+    return () => {
+      active = false;
+    };
   }, []);
 
-  const addTransaction = async (transactionData) => {
+  const addTransaction = useCallback(async (transactionData) => {
+    const existingIds = transactionsRef.current.map((tx) => tx.id);
+    const id =
+      transactionData.id && !existingIds.includes(transactionData.id)
+        ? transactionData.id
+        : generateInvoiceNumber(existingIds);
+
     const newTx = {
       ...transactionData,
-      id: transactionData.id || 'TRX-' + Date.now(),
+      id,
       timestamp: transactionData.timestamp || new Date().toISOString(),
     };
-    const updated = [newTx, ...transactions];
-    setTransactions(updated);
-    await saveStoredTransactions(updated);
-    return newTx;
-  };
 
-  const getTodayStats = () => {
+    const updated = [newTx, ...transactionsRef.current];
+    transactionsRef.current = updated;
+    setTransactions(updated);
+    const result = await saveStoredTransactions(updated);
+    return { ...result, transaction: newTx };
+  }, []);
+
+  const getTodayStats = useCallback(() => {
     const today = new Date().toDateString();
     const todayTxs = transactions.filter(
       (tx) => new Date(tx.timestamp).toDateString() === today
     );
 
-    const totalRevenue = todayTxs.reduce((sum, tx) => sum + (Number(tx.totalAmount) || 0), 0);
-    const totalCount = todayTxs.length;
-
+    const totalRevenue = todayTxs.reduce(
+      (sum, tx) => sum + (Number(tx.totalAmount) || 0),
+      0
+    );
     return {
       revenue: totalRevenue,
-      count: totalCount,
+      count: todayTxs.length,
       transactions: todayTxs,
     };
-  };
+  }, [transactions]);
 
-  const clearTransactions = async () => {
+  const clearTransactions = useCallback(async () => {
+    transactionsRef.current = [];
     setTransactions([]);
-    await saveStoredTransactions([]);
-  };
+    return saveStoredTransactions([]);
+  }, []);
 
   return (
     <TransactionContext.Provider
@@ -71,4 +104,3 @@ export const useTransactions = () => {
   }
   return context;
 };
-

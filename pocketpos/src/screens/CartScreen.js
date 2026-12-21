@@ -3,28 +3,31 @@ import {
   View,
   Text,
   StyleSheet,
-  FlatList,
   TouchableOpacity,
   TextInput,
-  SafeAreaView,
   Switch,
-  Alert,
   KeyboardAvoidingView,
   Platform,
   ScrollView,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useCart } from '../context/CartContext';
 import { useProducts } from '../context/ProductContext';
 import { useTransactions } from '../context/TransactionContext';
+import { useAuth } from '../context/AuthContext';
 import { CartItemCard } from '../components/CartItemCard';
+import { Header } from '../components/Header';
 import { formatRupiah, generateInvoiceNumber } from '../utils/formatters';
+import { QUICK_CASH_AMOUNTS, STORE_INFO } from '../utils/constants';
+import { showAlert, showConfirm } from '../utils/dialog';
 
 export const CartScreen = ({ navigation }) => {
   const {
     cartItems,
     updateQuantity,
     removeFromCart,
+    validateCartForCheckout,
     clearCart,
     getSubtotal,
     getTaxAmount,
@@ -34,9 +37,11 @@ export const CartScreen = ({ navigation }) => {
   } = useCart();
 
   const { reduceStockForOrder } = useProducts();
-  const { addTransaction } = useTransactions();
+  const { transactions, addTransaction } = useTransactions();
+  const { user } = useAuth();
 
   const [cashPaidInput, setCashPaidInput] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   const subtotal = getSubtotal();
   const tax = getTaxAmount();
@@ -47,82 +52,109 @@ export const CartScreen = ({ navigation }) => {
   const isCashSufficient = cashPaid >= grandTotal && grandTotal > 0;
 
   const handleQuickCash = (amount) => {
-    setCashPaidInput(amount.toString());
+    setCashPaidInput(String(amount));
+  };
+
+  const handleQuantityChange = (productId, nextQty) => {
+    const res = updateQuantity(productId, nextQty);
+    if (!res.success && res.message) {
+      showAlert('Batas Stok', res.message);
+    }
   };
 
   const handleCheckout = async () => {
-    if (cartItems.length === 0) {
-      Alert.alert('Keranjang Kosong', 'Silakan pilih barang terlebih dahulu.');
+    if (isSubmitting) return;
+
+    const validation = validateCartForCheckout();
+    if (!validation.ok) {
+      showAlert('Transaksi Belum Valid', validation.message);
       return;
     }
 
     if (!isCashSufficient) {
-      Alert.alert(
+      showAlert(
         'Uang Pembayaran Kurang',
         `Nominal tunai kurang ${formatRupiah(Math.abs(change))}`
       );
       return;
     }
 
-    // 1. Prepare transaction record
-    const invoiceNumber = generateInvoiceNumber();
-    const newTx = {
-      id: invoiceNumber,
-      timestamp: new Date().toISOString(),
-      items: cartItems.map((c) => ({
-        productId: c.product.id,
-        name: c.product.name,
-        price: c.product.price,
-        quantity: c.quantity,
-        subtotal: c.subtotal,
-      })),
-      subtotal: subtotal,
-      tax: tax,
-      totalAmount: grandTotal,
-      cashPaid: cashPaid,
-      change: change,
-      cashier: 'Kasir Utama',
-    };
+    setIsSubmitting(true);
+    try {
+      const existingIds = transactions.map((tx) => tx.id);
+      const invoiceNumber = generateInvoiceNumber(existingIds);
+      const txPayload = {
+        id: invoiceNumber,
+        timestamp: new Date().toISOString(),
+        items: cartItems.map((c) => ({
+          productId: c.product.id,
+          name: c.product.name,
+          unit: c.product.unit || 'Pcs',
+          price: c.product.price,
+          quantity: c.quantity,
+          subtotal: c.subtotal,
+        })),
+        subtotal,
+        tax,
+        totalAmount: grandTotal,
+        cashPaid,
+        change,
+        cashier: user?.name || STORE_INFO.cashier,
+      };
 
-    // 2. Reduce stock & record transaction
-    await reduceStockForOrder(cartItems);
-    await addTransaction(newTx);
+      const stockResult = await reduceStockForOrder(cartItems);
+      if (!stockResult.ok) {
+        showAlert('Gagal Menyimpan Stok', stockResult.error);
+        return;
+      }
 
-    // 3. Clear cart
-    clearCart();
-    setCashPaidInput('');
+      const txResult = await addTransaction(txPayload);
+      if (!txResult.ok) {
+        showAlert('Gagal Menyimpan Transaksi', txResult.error);
+        return;
+      }
 
-    // 4. Navigate to Receipt Modal / Screen
-    navigation.navigate('Receipt', { transaction: newTx });
+      clearCart();
+      setCashPaidInput('');
+
+      navigation.navigate('Receipt', {
+        transaction: txResult.transaction || txPayload,
+        fromHistory: false,
+      });
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   const handleClearConfirm = () => {
     if (cartItems.length === 0) return;
-    Alert.alert(
+    showConfirm(
       'Kosongkan Keranjang',
-      'Apakah Anda yakin ingin membatalkan semua pesanan di keranjang?',
-      [
-        { text: 'Batal', style: 'cancel' },
-        { text: 'Ya, Kosongkan', style: 'destructive', onPress: clearCart },
-      ]
+      'Apakah Anda yakin ingin membatalkan semua barang di keranjang?',
+      () => {
+        clearCart();
+        setCashPaidInput('');
+      },
+      { confirmText: 'Ya, Kosongkan', destructive: true }
     );
   };
 
   return (
-    <SafeAreaView style={styles.safeArea}>
+    <SafeAreaView style={styles.safeArea} edges={['top']}>
       <KeyboardAvoidingView
         style={{ flex: 1 }}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
-        {/* Header */}
-        <View style={styles.header}>
-          <Text style={styles.headerTitle}>Keranjang Pesanan</Text>
-          {cartItems.length > 0 ? (
-            <TouchableOpacity onPress={handleClearConfirm} activeOpacity={0.7}>
-              <Text style={styles.clearText}>Kosongkan</Text>
-            </TouchableOpacity>
-          ) : null}
-        </View>
+        <Header
+          title="Keranjang Belanja"
+          rightElement={
+            cartItems.length > 0 ? (
+              <TouchableOpacity onPress={handleClearConfirm} activeOpacity={0.7}>
+                <Text style={styles.clearText}>Kosongkan</Text>
+              </TouchableOpacity>
+            ) : null
+          }
+        />
 
         {cartItems.length === 0 ? (
           <View style={styles.emptyContainer}>
@@ -143,29 +175,22 @@ export const CartScreen = ({ navigation }) => {
             style={styles.content}
             contentContainerStyle={styles.contentContainer}
             showsVerticalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
           >
             {/* List of Cart Items */}
             <View style={styles.section}>
               <Text style={styles.sectionTitle}>
-                Item Pesanan ({cartItems.length})
+                Item Belanjaan ({cartItems.length})
               </Text>
               {cartItems.map((item) => (
                 <CartItemCard
                   key={item.product.id}
                   item={item}
                   onIncrease={() =>
-                    updateQuantity(
-                      item.product.id,
-                      item.quantity + 1,
-                      item.product.stock
-                    )
+                    handleQuantityChange(item.product.id, item.quantity + 1)
                   }
                   onDecrease={() =>
-                    updateQuantity(
-                      item.product.id,
-                      item.quantity - 1,
-                      item.product.stock
-                    )
+                    handleQuantityChange(item.product.id, item.quantity - 1)
                   }
                   onRemove={() => removeFromCart(item.product.id)}
                 />
@@ -214,7 +239,7 @@ export const CartScreen = ({ navigation }) => {
                   <Text style={styles.quickCashText}>Uang Pas</Text>
                 </TouchableOpacity>
 
-                {[20000, 50000, 100000].map((amt) => (
+                {QUICK_CASH_AMOUNTS.map((amt) => (
                   <TouchableOpacity
                     key={amt}
                     style={styles.quickCashButton}
@@ -231,7 +256,9 @@ export const CartScreen = ({ navigation }) => {
                 <TextInput
                   style={styles.cashInput}
                   placeholder="0"
-                  keyboardType="numeric"
+                  placeholderTextColor="#9CA3AF"
+                  keyboardType="number-pad"
+                  maxLength={12}
                   value={cashPaidInput}
                   onChangeText={(text) =>
                     setCashPaidInput(text.replace(/[^0-9]/g, ''))
@@ -269,15 +296,16 @@ export const CartScreen = ({ navigation }) => {
               <TouchableOpacity
                 style={[
                   styles.checkoutButton,
-                  !isCashSufficient && styles.checkoutButtonDisabled,
+                  (!isCashSufficient || isSubmitting) &&
+                    styles.checkoutButtonDisabled,
                 ]}
-                disabled={!isCashSufficient}
+                disabled={!isCashSufficient || isSubmitting}
                 onPress={handleCheckout}
                 activeOpacity={0.8}
               >
                 <Ionicons name="receipt-outline" size={20} color="#FFFFFF" />
                 <Text style={styles.checkoutButtonText}>
-                  Bayar & Cetak Struk
+                  {isSubmitting ? 'Memproses...' : 'Bayar & Cetak Struk'}
                 </Text>
               </TouchableOpacity>
             </View>
@@ -292,21 +320,6 @@ const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
     backgroundColor: '#F9FAFB',
-  },
-  header: {
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-    backgroundColor: '#FFFFFF',
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    borderBottomWidth: 1,
-    borderBottomColor: '#F3F4F6',
-  },
-  headerTitle: {
-    fontSize: 18,
-    fontWeight: '800',
-    color: '#111827',
   },
   clearText: {
     fontSize: 14,
@@ -417,8 +430,8 @@ const styles = StyleSheet.create({
     marginBottom: 12,
   },
   quickCashButton: {
-    flex: 1,
-    minWidth: '45%',
+    width: '48%',
+    flexGrow: 1,
     backgroundColor: '#F3F4F6',
     paddingVertical: 10,
     borderRadius: 8,
@@ -504,4 +517,3 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
 });
-

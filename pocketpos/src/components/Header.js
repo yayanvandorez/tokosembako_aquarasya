@@ -5,22 +5,29 @@ export const Header = ({ title, subtitle, rightElement }) => {
   return (
     <View style={styles.container}>
       <View style={styles.textContainer}>
-        <Text style={styles.title}>{title}</Text>
-        {subtitle ? <Text style={styles.subtitle}>{subtitle}</Text> : null}
+        <Text style={styles.title} numberOfLines={1}>
+          {title}
+        </Text>
+        {subtitle ? (
+          <Text style={styles.subtitle} numberOfLines={1}>
+            {subtitle}
+          </Text>
+        ) : null}
       </View>
-      {rightElement ? <View style={styles.rightContainer}>{rightElement}</View> : null}
+      {rightElement ? (
+        <View style={styles.rightContainer}>{rightElement}</View>
+      ) : null}
     </View>
   );
 };
 
 const styles = StyleSheet.create({
   container: {
-    paddingHorizontal: 20,
-    paddingTop: 16,
-    paddingBottom: 12,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
     backgroundColor: '#FFFFFF',
     borderBottomWidth: 1,
-    borderBottomColor: '#F0F0F0',
+    borderBottomColor: '#F3F4F6',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -29,18 +36,16 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   title: {
-    fontSize: 22,
+    fontSize: 18,
     fontWeight: '800',
-    color: '#1A1A1A',
-    letterSpacing: -0.5,
+    color: '#111827',
   },
   subtitle: {
-    fontSize: 13,
-    color: '#7A7A7A',
+    fontSize: 12,
+    color: '#6B7280',
     marginTop: 2,
   },
   rightContainer: {
     marginLeft: 12,
   },
 });
-
